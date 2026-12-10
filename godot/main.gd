@@ -9,24 +9,20 @@ extends Node3D
 @onready var goal: Node3D = $Goal
 @onready var cam: Camera3D = $Cam
 
-const DEF_PORT := 8765
-
 var busy := false
 
 
 func _ready() -> void:
-	env.setup(cube, goal)
-	var port := DEF_PORT
+	# The TCP server starts itself in net.gd::_ready() (child _ready runs
+	# first), so the trainer port is open no matter what happens below.
+	net.dropped.connect(_on_dropped)
 	var ts := 1.0
 	for a in OS.get_cmdline_user_args():
-		if a.begins_with("--port="):
-			port = int(a.substr(7))
-		elif a.begins_with("--ts="):
+		if a.begins_with("--ts="):
 			ts = float(a.substr(5))
 	if ts > 0.0:
 		Engine.time_scale = ts
-	net.dropped.connect(_on_dropped)
-	net.start_listen(port)
+	env.setup(cube, goal)
 	ui.init(self)
 
 
@@ -35,7 +31,7 @@ func _on_dropped() -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	net.pump()
+	# net.gd pumps the socket itself; here we only drain decoded messages.
 	while not net.queue.is_empty():
 		var msg = net.queue.pop_front()
 		_handle(msg)

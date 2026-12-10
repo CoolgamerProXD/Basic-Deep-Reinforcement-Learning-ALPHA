@@ -78,6 +78,45 @@ def test_no_hardcoded_solution():
         assert "look_at_goal" not in text, f.name
 
 
+def test_tcp_server_startup_path():
+    """The trainer port must open on its own, on IPv4, with loud messages."""
+    net = (GODOT / "net.gd").read_text(encoding="utf-8")
+    tscn = (GODOT / "main.tscn").read_text(encoding="utf-8")
+    main = (GODOT / "main.gd").read_text(encoding="utf-8")
+
+    # 1) TCPServer created and listen() called inside net.gd
+    assert "TCPServer.new()" in net
+    assert "server.listen(port, BIND)" in net
+
+    # 2) startup happens in net.gd's OWN _ready (child ready runs before the
+    #    root script, so nothing else can skip it)
+    ready_body = net.split("func _ready()")[1].split("\nfunc ")[0]
+    assert "start_listen" in ready_body, "listen must run from net _ready"
+    # main.gd must not be a second (or only) startup owner
+    assert "start_listen" not in main
+
+    # 3) explicit IPv4 bind — "*" can become IPv6-only on dual-stack systems,
+    #    leaving 127.0.0.1 unreachable while listen() still reports OK
+    assert 'const BIND := "0.0.0.0"' in net
+    assert '"*"' not in net
+
+    # 4) the socket is pumped by net.gd itself
+    phys_body = net.split("func _physics_process")[1].split("\nfunc ")[0]
+    assert "pump()" in phys_body
+    assert "net.pump()" not in main
+
+    # 5) scene wiring: Net node -> net.gd
+    net_blocks = [s for s in tscn.split("[node ") if s.startswith('name="Net"')]
+    assert len(net_blocks) == 1
+    assert 'script = ExtResource("3_net")' in net_blocks[0]
+
+    # 6) clear startup message + actionable failure messages
+    assert "DRL TCP SERVER LISTENING ON PORT" in net
+    assert "DRL TCP SERVER FAILED TO START" in net
+    assert "ERR_ALREADY_IN_USE" in net
+    assert "--port=" in net  # tells the user how to escape a busy port
+
+
 def test_zip_archive():
     zpath = ROOT / "drl.zip"
     assert zpath.exists(), "drl.zip deliverable missing"

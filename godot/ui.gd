@@ -18,7 +18,9 @@ func _process(_delta: float) -> void:
 	if main == null:
 		return
 	var mode := "IDLE (no trainer)"
-	if main.net.has_client():
+	if not main.net.listening:
+		mode = "SERVER FAILED - see Output"
+	elif main.net.has_client():
 		mode = "TRAINING"
 	var txt := "DRL MVP   [%s]\nlevel %d    step %d / %d\nepisode return %.2f    dist %.2f\n%s" % [
 		mode,
