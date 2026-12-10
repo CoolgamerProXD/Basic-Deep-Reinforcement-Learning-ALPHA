@@ -1,0 +1,183 @@
+[gd_scene load_steps=22 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1_main"]
+[ext_resource type="Script" path="res://env.gd" id="2_env"]
+[ext_resource type="Script" path="res://net.gd" id="3_net"]
+[ext_resource type="Script" path="res://ui.gd" id="4_ui"]
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_floor"]
+friction = 1.0
+bounce = 0.0
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_cube"]
+friction = 0.4
+bounce = 0.0
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
+size = Vector3(16, 1, 16)
+
+[sub_resource type="BoxMesh" id="BoxMesh_floor"]
+size = Vector3(16, 1, 16)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_floor"]
+albedo_color = Color(0.35, 0.36, 0.4, 1)
+roughness = 0.9
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wall_h"]
+size = Vector3(17, 1, 0.5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wall_v"]
+size = Vector3(0.5, 1, 17)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wall_h"]
+size = Vector3(17, 1, 0.5)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wall_v"]
+size = Vector3(0.5, 1, 17)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wall"]
+albedo_color = Color(0.85, 0.5, 0.2, 1)
+roughness = 0.7
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_cube"]
+size = Vector3(0.5, 0.5, 0.5)
+
+[sub_resource type="BoxMesh" id="BoxMesh_cube"]
+size = Vector3(0.5, 0.5, 0.5)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cube"]
+albedo_color = Color(0.2, 0.45, 0.9, 1)
+roughness = 0.5
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_goal"]
+top_radius = 0.45
+bottom_radius = 0.45
+height = 0.1
+
+[sub_resource type="BoxMesh" id="BoxMesh_beam"]
+size = Vector3(0.15, 3, 0.15)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_goal"]
+albedo_color = Color(0.15, 0.95, 0.35, 1)
+emission_enabled = true
+emission = Color(0.15, 0.95, 0.35, 1)
+emission_energy_multiplier = 2.0
+roughness = 0.3
+
+[sub_resource type="Environment" id="Environment_world"]
+background_mode = 1
+background_color = Color(0.45, 0.6, 0.75, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.75, 0.78, 0.85, 1)
+ambient_light_energy = 0.6
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="Floor" type="StaticBody3D" parent="."]
+physics_material_override = SubResource("PhysicsMaterial_floor")
+
+[node name="Shape" type="CollisionShape3D" parent="Floor"]
+position = Vector3(0, -0.5, 0)
+shape = SubResource("BoxShape3D_floor")
+
+[node name="Mesh" type="MeshInstance3D" parent="Floor"]
+position = Vector3(0, -0.5, 0)
+mesh = SubResource("BoxMesh_floor")
+
+[node name="Walls" type="StaticBody3D" parent="."]
+physics_material_override = SubResource("PhysicsMaterial_floor")
+
+[node name="ShapeN" type="CollisionShape3D" parent="Walls"]
+position = Vector3(0, 0, -8.25)
+shape = SubResource("BoxShape3D_wall_h")
+
+[node name="MeshN" type="MeshInstance3D" parent="Walls"]
+position = Vector3(0, 0, -8.25)
+mesh = SubResource("BoxMesh_wall_h")
+
+[node name="ShapeS" type="CollisionShape3D" parent="Walls"]
+position = Vector3(0, 0, 8.25)
+shape = SubResource("BoxShape3D_wall_h")
+
+[node name="MeshS" type="MeshInstance3D" parent="Walls"]
+position = Vector3(0, 0, 8.25)
+mesh = SubResource("BoxMesh_wall_h")
+
+[node name="ShapeW" type="CollisionShape3D" parent="Walls"]
+position = Vector3(-8.25, 0, 0)
+shape = SubResource("BoxShape3D_wall_v")
+
+[node name="MeshW" type="MeshInstance3D" parent="Walls"]
+position = Vector3(-8.25, 0, 0)
+mesh = SubResource("BoxMesh_wall_v")
+
+[node name="ShapeE" type="CollisionShape3D" parent="Walls"]
+position = Vector3(8.25, 0, 0)
+shape = SubResource("BoxShape3D_wall_v")
+
+[node name="MeshE" type="MeshInstance3D" parent="Walls"]
+position = Vector3(8.25, 0, 0)
+mesh = SubResource("BoxMesh_wall_v")
+
+[node name="Agent" type="RigidBody3D" parent="."]
+position = Vector3(0, 0.25, 0)
+mass = 1.0
+physics_material_override = SubResource("PhysicsMaterial_cube")
+lock_rotation = true
+can_sleep = false
+
+[node name="Shape" type="CollisionShape3D" parent="Agent"]
+shape = SubResource("BoxShape3D_cube")
+
+[node name="Mesh" type="MeshInstance3D" parent="Agent"]
+mesh = SubResource("BoxMesh_cube")
+
+[node name="Goal" type="Node3D" parent="."]
+position = Vector3(3, 0, 3)
+
+[node name="Pad" type="MeshInstance3D" parent="Goal"]
+position = Vector3(0, 0.05, 0)
+mesh = SubResource("CylinderMesh_goal")
+
+[node name="Beam" type="MeshInstance3D" parent="Goal"]
+position = Vector3(0, 1.5, 0)
+mesh = SubResource("BoxMesh_beam")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-55, -35, 0)
+shadow_enabled = true
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_world")
+
+[node name="Cam" type="Camera3D" parent="."]
+position = Vector3(0, 9, 9)
+fov = 55.0
+far = 200.0
+
+[node name="UI" type="CanvasLayer" parent="."]
+script = ExtResource("4_ui")
+
+[node name="Label" type="Label" parent="UI"]
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 1.0
+anchor_bottom = 0.0
+offset_left = 12.0
+offset_top = 10.0
+offset_right = -12.0
+offset_bottom = 170.0
+grow_horizontal = 2
+grow_vertical = 0
+text = "DRL MVP"
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 16
+
+[node name="Env" type="Node" parent="."]
+script = ExtResource("2_env")
+
+[node name="Net" type="Node" parent="."]
+script = ExtResource("3_net")
