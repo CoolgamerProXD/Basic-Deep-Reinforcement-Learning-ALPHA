@@ -195,4 +195,8 @@ func _finish() -> void:
 		"steps": steps,
 		"ret": ep_ret,
 	}
-	episode_done.emit(term, steps, ep_ret)
+	# Report to the HUD ONLY when the episode actually ends (goal reached
+	# or time limit). Emitting on every step would make the UI treat each
+	# mid-episode step as a failure and flash FAILED continuously.
+	if term or trunc:
+		episode_done.emit(term, steps, ep_ret)

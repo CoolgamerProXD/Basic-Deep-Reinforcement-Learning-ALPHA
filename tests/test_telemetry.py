@@ -6,6 +6,7 @@ text-only hud messages still work). Every field must map 1:1 to a real
 metric — this suite pins that mapping and the Godot-side wiring.
 """
 
+import re
 from pathlib import Path
 
 import numpy as np
@@ -96,7 +97,60 @@ def test_episode_signals_wired():
     assert "level_changed.connect" in main
     ui = (ROOT / "godot" / "ui.gd").read_text(encoding="utf-8")
     assert "episode_done.connect" in ui
-    assert "GOAL REACHED" in ui and "EPISODE FAILED" in ui
+    assert "SUCCESS" in ui and "EPISODE FAILED" in ui
+
+
+def test_episode_done_emitted_only_on_real_end():
+    """REGRESSION: episode_done used to fire after EVERY env step, so the
+    HUD showed FAILED continuously while the agent was still attempting
+    the goal, and any real result was overwritten within one step."""
+    envgd = (ROOT / "godot" / "env.gd").read_text(encoding="utf-8")
+    # the emit must be guarded by a genuine episode end
+    assert re.search(
+        r"if term or trunc:\s*\n\s*episode_done\.emit\(", envgd
+    ), "episode_done must only be emitted when term or trunc is true"
+    # and _finish() must not emit unguarded anywhere
+    assert envgd.count("episode_done.emit(") == 1
+
+
+def test_results_overlay_wall_clock_and_content():
+    """Results overlay: >=5 s of WALL-clock time (immune to --ts time
+    scale), full required content, ordinary-outcome wording."""
+    ui = (ROOT / "godot" / "ui.gd").read_text(encoding="utf-8")
+    # wall-clock deadline, not scaled process delta
+    assert "Time.get_ticks_msec()" in ui
+    assert "RESULT_MS := 5000" in ui
+    assert "flash_t" not in ui, "scaled-delta timer must be gone"
+    # required content
+    assert "SUCCESS" in ui and "EPISODE FAILED" in ui
+    assert "Episode reward:" in ui
+    assert "Length: %d steps" in ui
+    assert "Start distance:" in ui and "Final distance:" in ui
+    assert "Goal reached:" in ui
+    # failure framed as an ordinary training outcome, not a fatal error
+    assert "a normal training outcome" in ui
+    assert "Status: FAILED" not in ui, "live status must not scream FAILED"
+
+
+def test_dashboard_persists_after_disconnect():
+    """REGRESSION: _on_dropped used to wipe stats with set_stats({}),
+    emptying the evaluation dashboard exactly when the user reads it."""
+    main = (ROOT / "godot" / "main.gd").read_text(encoding="utf-8")
+    assert "set_stats({})" not in main, "dashboard must not be wiped"
+    assert "ui.set_stale()" in main
+    ui = (ROOT / "godot" / "ui.gd").read_text(encoding="utf-8")
+    assert "func set_stale" in ui
+    # set_stale only marks freshness; it must keep the data
+    stale_body = ui.split("func set_stale")[1].split("func ")[0]
+    assert "stats = {}" not in stale_body
+    assert "stats_stale = true" in stale_body
+    # and the dashboard still shows every required field
+    for field in (
+        "Mastery:", "Eval success:", "Avg eval reward:",
+        "Avg final dist:", "Best eval dist:", "Timesteps:",
+        "level", "LEVEL_NAMES",
+    ):
+        assert field in ui, field
 
 
 def test_reward_and_physics_constants_untouched():

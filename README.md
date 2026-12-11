@@ -112,20 +112,34 @@ clearly separated sections:
 
 - **— LIVE EPISODE —** real data from the running simulation: level +
   name, episode and step counters, current distance, start distance,
-  distance travelled, goal-proximity progress bar, episode reward and
-  the success/failure status (green/red flash on episode end).
+  distance travelled, goal-proximity progress bar, live episode reward
+  and the current status (`RUNNING` / `goal reached` / `goal not
+  reached`). The status only changes on a **genuine episode end**
+  (`episode_done` is emitted solely on goal-reached or time-limit) —
+  mid-episode steps never display FAILED.
 - **— LEARNING PROGRESS (evaluation) —** telemetry pushed by Python
   through the `hud` command's optional `stats` object: evaluation
-  success rate (the "mastery" figure — always an eval rate, never a
-  single episode), avg eval reward, avg final distance, best distance
-  ever evaluated, total timesteps, and a small graph of the last ~30
-  evaluation success rates.
+  success rate, mastery status vs the 80 % promotion threshold,
+  evaluation episode count, avg eval reward, avg final distance, best
+  evaluated distance, total timesteps, and a small graph of the last
+  ~30 evaluation success rates. This section stays visible between
+  episodes **and after the trainer disconnects** (marked `IDLE (last
+  data)` + `showing last received evaluation data` — never wiped).
+
+**Episode-results overlay** — when an episode genuinely ends, a panel
+slides up at the bottom with `SUCCESS` / `EPISODE FAILED`, episode
+reward, episode length, start → final distance, `Goal reached: YES/NO`
+and a plain-language footer ("time limit reached — a normal training
+outcome"). It is driven by wall-clock time (`Time.get_ticks_msec`),
+stays for **≥ 5 s regardless of `--ts`**, fades out, and never pauses
+or slows training — PPO keeps stepping behind it. A newer genuine
+result supersedes an older one (latest-wins, never stale).
 
 Every number comes either from the live episode or from recorded
 evaluation runs — nothing is invented, and the badge at the top shows
-whether you are looking at `TRAINING`, `EVALUATION`, or a stale/idle
-HUD. Text-only `hud` messages still work, so the wire format is
-backward compatible.
+whether you are looking at `TRAINING`, `EVALUATION`, `CONNECTED`,
+`IDLE (last data)` or `SERVER FAILED`. Text-only `hud` messages still
+work, so the wire format is backward compatible.
 
 ## Evaluate
 

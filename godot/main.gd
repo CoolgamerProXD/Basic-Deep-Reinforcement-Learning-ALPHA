@@ -44,7 +44,8 @@ func _on_level(lv: int) -> void:
 
 func _on_dropped() -> void:
 	busy = false
-	ui.set_stats({})  # stale telemetry must not outlive the trainer
+	# Keep the evaluation dashboard on screen; only mark it historical.
+	ui.set_stale()
 
 
 func _physics_process(_delta: float) -> void:

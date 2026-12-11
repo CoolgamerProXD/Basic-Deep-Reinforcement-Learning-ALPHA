@@ -65,14 +65,27 @@ var m_label: Label
 var a_label: Label
 var b_label: Label
 var hud_label: Label
-var flash_label: Label
+var result_panel: PanelContainer
+var r_title: Label
+var r_meta: Label
+var r_reward: Label
+var r_len: Label
+var r_dist: Label
+var r_goal: Label
+var r_foot: Label
 var graph: Sparkline
 var sec1: Label
 var sec2: Label
+var fresh_label: Label
 
 var prev_eps := 0
-var flash_t := 0.0
+var result_dead_ms := 0   # wall-clock deadline for the results overlay
 var stats_dirty := true
+var stats_stale := false  # trainer disconnected; keep last data visible
+
+# wall-clock display time (immune to Engine.time_scale / --ts)
+const RESULT_MS := 5000
+const FADE_MS := 600
 
 
 func init(m: Variant) -> void:
@@ -91,7 +104,14 @@ func set_hud(t: String) -> void:
 
 func set_stats(s: Dictionary) -> void:
 	stats = s
+	stats_stale = false
 	stats_dirty = true
+
+
+func set_stale() -> void:
+	# Trainer went away: KEEP the last evaluation dashboard on screen and
+	# only mark it as historical — never wipe data the user is reading.
+	stats_stale = true
 
 
 func set_theme_color(c: Color) -> void:
@@ -162,17 +182,19 @@ func _build() -> void:
 
 	status_label = _lbl("Status: RUNNING", 14, Color(0.7, 0.8, 0.85))
 	v.add_child(status_label)
-	reward_label = _lbl("Episode reward: 0.00", 14)
+	reward_label = _lbl("Live episode reward: 0.00", 14)
 	v.add_child(reward_label)
 
 	v.add_child(_sep())
 	sec2 = _lbl("-- LEARNING PROGRESS (evaluation) --", 13, accent)
 	v.add_child(sec2)
-	m_label = _lbl("Mastery (eval): -    Success (eval): -", 14)
+	fresh_label = _lbl("live evaluation data from trainer", 11, Color(0.55, 0.65, 0.7))
+	v.add_child(fresh_label)
+	m_label = _lbl("Mastery: -    Eval success: -", 14)
 	v.add_child(m_label)
-	a_label = _lbl("Avg reward: -    Avg final dist: -", 14)
+	a_label = _lbl("Avg eval reward: -    Avg final dist: -", 14)
 	v.add_child(a_label)
-	b_label = _lbl("Best dist: -    Timesteps: -", 14)
+	b_label = _lbl("Best eval dist: -    Timesteps: -", 14)
 	v.add_child(b_label)
 	v.add_child(_lbl("eval success rate / recent evaluations", 11, Color(0.55, 0.65, 0.7)))
 	graph = Sparkline.new()
@@ -183,23 +205,47 @@ func _build() -> void:
 	hud_label.visible = false
 	v.add_child(hud_label)
 
-	# big centre flash for episode outcomes
-	flash_label = Label.new()
-	flash_label.anchor_left = 0.5
-	flash_label.anchor_right = 0.5
-	flash_label.anchor_top = 0.0
-	flash_label.anchor_bottom = 0.0
-	flash_label.offset_left = -260.0
-	flash_label.offset_right = 260.0
-	flash_label.offset_top = 16.0
-	flash_label.offset_bottom = 60.0
-	flash_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	flash_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	flash_label.add_theme_font_size_override("font_size", 26)
-	flash_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	flash_label.add_theme_constant_override("outline_size", 8)
-	flash_label.visible = false
-	add_child(flash_label)
+	# episode-results overlay (bottom centre): built once, filled on each
+	# genuine episode end, kept up for RESULT_MS of wall-clock time
+	result_panel = PanelContainer.new()
+	result_panel.anchor_left = 0.5
+	result_panel.anchor_right = 0.5
+	result_panel.anchor_top = 1.0
+	result_panel.anchor_bottom = 1.0
+	result_panel.offset_left = -270.0
+	result_panel.offset_right = 270.0
+	result_panel.offset_top = -225.0
+	result_panel.offset_bottom = -18.0
+	result_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	result_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	result_panel.visible = false
+	add_child(result_panel)
+
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 2)
+	result_panel.add_child(rv)
+
+	r_title = _lbl("", 28)
+	r_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rv.add_child(r_title)
+	r_meta = _lbl("", 14, Color(0.8, 0.87, 0.92))
+	r_meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rv.add_child(r_meta)
+	r_reward = _lbl("", 15)
+	r_reward.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rv.add_child(r_reward)
+	r_len = _lbl("", 15)
+	r_len.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rv.add_child(r_len)
+	r_dist = _lbl("", 15)
+	r_dist.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rv.add_child(r_dist)
+	r_goal = _lbl("", 15)
+	r_goal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rv.add_child(r_goal)
+	r_foot = _lbl("", 12, Color(0.65, 0.75, 0.8))
+	r_foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rv.add_child(r_foot)
 
 	set_theme_color(accent)
 
@@ -209,38 +255,71 @@ func _sep() -> HSeparator:
 
 
 func _on_episode_done(success: bool, s: int, ret: float) -> void:
-	# real outcome reported by env.gd at the moment the episode ends
-	flash_t = 2.0
-	flash_label.visible = true
+	# Called ONLY when env.gd reports a real episode end (goal reached or
+	# time limit). All values are read synchronously from the finished
+	# episode — nothing here is invented and training is never paused.
+	var env = main.env
+	result_dead_ms = Time.get_ticks_msec() + RESULT_MS
+	result_panel.visible = true
+	result_panel.modulate.a = 1.0
+
+	r_meta.text = "Level %d - %s    episode %d" % [
+		env.level, str(LEVEL_NAMES.get(env.level, "?")), env.episodes]
+	r_reward.text = "Episode reward: %.2f" % ret
+	r_len.text = "Length: %d steps" % s
+	r_dist.text = "Start distance: %.2f m    Final distance: %.2f m" % [
+		env.start_d, env.prev_dist]
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.045, 0.055, 0.08, 0.94)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 18.0
+	sb.content_margin_right = 18.0
+	sb.content_margin_top = 10.0
+	sb.content_margin_bottom = 10.0
+
 	if success:
-		flash_label.text = "GOAL REACHED   return %.2f   (%d steps)" % [ret, s]
-		flash_label.add_theme_color_override("font_color", Color(0.25, 1.0, 0.45))
-		status_label.text = "Status: SUCCESS"
-		status_label.add_theme_color_override("font_color", Color(0.25, 1.0, 0.45))
+		var c := Color(0.25, 1.0, 0.45)
+		r_title.text = "SUCCESS"
+		r_title.add_theme_color_override("font_color", c)
+		r_goal.text = "Goal reached: YES"
+		r_goal.add_theme_color_override("font_color", c)
+		r_foot.text = "goal reached - training continues"
+		sb.border_color = c
+		status_label.text = "Status: goal reached"
+		status_label.add_theme_color_override("font_color", c)
 	else:
-		flash_label.text = "EPISODE FAILED   return %.2f   (%d steps)" % [ret, s]
-		flash_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
-		status_label.text = "Status: FAILED"
-		status_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
+		var c := Color(1.0, 0.4, 0.35)
+		r_title.text = "EPISODE FAILED"
+		r_title.add_theme_color_override("font_color", c)
+		r_goal.text = "Goal reached: NO"
+		r_goal.add_theme_color_override("font_color", c)
+		r_foot.text = "time limit reached - a normal training outcome"
+		sb.border_color = c
+		status_label.text = "Status: goal not reached"
+		status_label.add_theme_color_override("font_color", c)
+	result_panel.add_theme_stylebox_override("panel", sb)
 
 
 func _on_level_live(_lv: int) -> void:
 	pass  # level line is refreshed every frame from env; hook kept for clarity
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if main == null:
 		return
 	var env = main.env
 
-	# ---- mode badge ----
-	var m := str(stats.get("mode", ""))
-	if m == "":
-		if not main.net.listening:
-			m = "SERVER FAILED - see Output"
-		elif not main.net.has_client():
-			m = "IDLE (no trainer)"
-		else:
+	# ---- mode badge (connection state + data freshness) ----
+	var m := ""
+	if not main.net.listening:
+		m = "SERVER FAILED - see Output"
+	elif not main.net.has_client():
+		m = "IDLE (last data)" if not stats.is_empty() else "IDLE (no trainer)"
+	else:
+		m = str(stats.get("mode", ""))
+		if m == "":
 			m = "CONNECTED"
 	mode_label.text = m
 
@@ -257,7 +336,7 @@ func _process(delta: float) -> void:
 		bar.value = clampf((1.0 - d / sd) * 100.0, 0.0, 100.0)
 	else:
 		bar.value = 0.0
-	reward_label.text = "Episode reward: %.2f" % env.ep_ret
+	reward_label.text = "Live episode reward: %.2f" % env.ep_ret
 
 	# new episode started -> status back to running
 	if env.episodes != prev_eps:
@@ -265,28 +344,40 @@ func _process(delta: float) -> void:
 		status_label.text = "Status: RUNNING"
 		status_label.add_theme_color_override("font_color", Color(0.7, 0.8, 0.85))
 
-	# ---- evaluation telemetry (pushed by Python) ----
+	# ---- evaluation telemetry (pushed by Python; never mixed with live) ----
 	if stats.is_empty():
-		m_label.text = "Mastery (eval): -    awaiting trainer stats"
-		a_label.text = "Avg reward: -    Avg final dist: -"
-		b_label.text = "Best dist: -    Timesteps: -"
+		fresh_label.text = "awaiting trainer stats"
+		m_label.text = "Mastery: -    Eval success: -"
+		a_label.text = "Avg eval reward: -    Avg final dist: -"
+		b_label.text = "Best eval dist: -    Timesteps: -"
 	else:
+		fresh_label.text = (
+			"showing last received evaluation data"
+			if stats_stale
+			else "live evaluation data from trainer"
+		)
 		var mastery := float(stats.get("mastery", 0.0))
 		var succ := float(stats.get("success", 0.0))
 		var n_eps := int(stats.get("eval_eps", 0))
-		m_label.text = "Mastery (eval): %d%%    Success: %d%% of %d eps" % [
-			roundi(mastery * 100.0), roundi(succ * 100.0), n_eps]
-		a_label.text = "Avg reward: %.2f    Avg final dist: %.2f m" % [
+		# mastery status is the eval-rate vs the promotion threshold (80%)
+		var mstat := "in progress (<80% eval)" if mastery < 0.8 else "MASTERED (>=80% eval)"
+		m_label.text = "Mastery: %d%% - %s    Eval success: %d%% of %d eps" % [
+			roundi(mastery * 100.0), mstat, roundi(succ * 100.0), n_eps]
+		a_label.text = "Avg eval reward: %.2f    Avg final dist: %.2f m" % [
 			float(stats.get("avg_ret", 0.0)), float(stats.get("avg_dist", 0.0))]
-		b_label.text = "Best dist: %.2f m    Timesteps: %d" % [
+		b_label.text = "Best eval dist: %.2f m    Timesteps: %d" % [
 			float(stats.get("best_dist", 0.0)), int(stats.get("steps", 0))]
 		if stats_dirty:
 			graph.set_data(stats.get("success_hist", []))
 			stats_dirty = false
 
-	# ---- outcome flash fade ----
-	if flash_t > 0.0:
-		flash_t -= delta
-		flash_label.modulate.a = clampf(flash_t, 0.0, 1.0)
-		if flash_t <= 0.0:
-			flash_label.visible = false
+	# ---- episode-results overlay: wall-clock deadline, non-blocking ----
+	if result_dead_ms > 0:
+		var left := result_dead_ms - Time.get_ticks_msec()
+		if left <= 0:
+			result_dead_ms = 0
+			result_panel.visible = false
+			result_panel.modulate.a = 1.0
+		else:
+			result_panel.visible = true
+			result_panel.modulate.a = clampf(float(left) / float(FADE_MS), 0.0, 1.0)
