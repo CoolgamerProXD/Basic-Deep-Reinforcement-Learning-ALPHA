@@ -75,6 +75,16 @@ def _gd_pairs(text: str, name: str) -> dict:
     return pairs
 
 
+def _gd_str_pairs(text: str, name: str) -> dict:
+    m = re.search(rf"const {name} := \{{([^}}]+)\}}", text)
+    assert m, f"{name} not found"
+    out = {}
+    for part in m.group(1).split(","):
+        k, v = part.split(":", 1)
+        out[int(k.strip())] = v.strip().strip('"')
+    return out
+
+
 def test_constants_match_godot():
     """Python and Godot must mirror the same simulation constants."""
     text = open(GD_ENV, encoding="utf-8").read()
@@ -95,3 +105,13 @@ def test_constants_match_godot():
         assert float(gd[key]) == pytest.approx(float(getattr(proto, key.upper()))), key
     assert _gd_pairs(text, "LEVELS") == {k: float(v) for k, v in proto.LEVELS.items()}
     assert _gd_pairs(text, "MIN_SEP") == {k: float(v) for k, v in proto.MIN_SEP.items()}
+    assert _gd_pairs(text, "SUCCESS_R") == {
+        k: float(v) for k, v in proto.SUCCESS_R.items()
+    }
+    assert _gd_pairs(text, "OBSTACLE_COUNT") == {
+        k: float(v) for k, v in proto.OBSTACLE_COUNT.items()
+    }
+    # level names must match on every surface the user reads
+    assert _gd_str_pairs(text, "LEVEL_NAMES") == proto.LEVEL_NAMES
+    ui_text = (GD_ENV.parent / "ui.gd").read_text(encoding="utf-8")
+    assert _gd_str_pairs(ui_text, "LEVEL_NAMES") == proto.LEVEL_NAMES

@@ -17,7 +17,7 @@ from stable_baselines3 import PPO
 from . import gproc, proto
 from .env import GodotEnv
 from .mock import MockGodot
-from .train import _write_json, evaluate
+from .train import _write_json, evaluate, make_stats
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,6 +77,21 @@ def main(argv: list[str] | None = None) -> int:
                 hist = []
         hist.append(m)
         _write_json(hist_path, hist)
+
+        # push real telemetry to the HUD: success history for this level comes
+        # from previously recorded evaluation runs (no invented numbers)
+        same = [e for e in hist if e.get("level") == args.level]
+        succ_hist = [float(e["success"]) for e in same][-29:]
+        best = min(
+            float(e.get("min_dist", e.get("avg_dist", 0.0))) for e in same
+        )
+        env.send_stats(
+            make_stats(
+                "EVALUATION", args.level, m,
+                int(model.num_timesteps), succ_hist, best,
+            ),
+            text="independent evaluation complete",
+        )
 
         print("\n=== evaluation ===")
         print(f"model:      {args.model}")

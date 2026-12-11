@@ -39,13 +39,21 @@ def test_scene_has_required_nodes():
     names = set(re.findall(r'\[node name="([^"]+)"', tscn))
     required = {
         "Main", "Floor", "Walls", "Agent", "Goal", "Sun",
-        "WorldEnvironment", "Cam", "UI", "Label", "Env", "Net",
+        "WorldEnvironment", "Cam", "UI", "Env", "Net", "Deco",
+        "Ring", "Beam", "GlowTop",
     }
     missing = required - names
     assert not missing, f"missing nodes: {missing}"
     # physics-based agent, not a scripted body
     assert 'type="RigidBody3D" parent="."' in tscn
     assert tscn.count('type="StaticBody3D"') >= 2  # floor + walls
+    # obstacle pool exists, hidden and collision-disabled by default so
+    # levels 1-4 keep baseline physics until env.gd enables them
+    obst = [s for s in tscn.split("[node ") if s.startswith('name="Obstacle')]
+    assert len(obst) == 5, f"expected 5 obstacle bodies, got {len(obst)}"
+    for b in obst:
+        assert "visible = false" in b, "obstacles must start hidden"
+    assert tscn.count("disabled = true") == 5, "obstacle shapes start disabled"
 
 
 def test_scripts_wired_and_sane():
@@ -67,7 +75,15 @@ def test_scripts_wired_and_sane():
     net = (GODOT / "net.gd").read_text(encoding="utf-8")
     assert "TCPServer" in net
     ui = (GODOT / "ui.gd").read_text(encoding="utf-8")
-    assert "$Label" in ui
+    # HUD is built in code: live section + eval telemetry + graph
+    assert "set_stats" in ui
+    assert "Sparkline" in ui
+    assert "episode_done" in ui
+    deco = (GODOT / "deco.gd").read_text(encoding="utf-8")
+    # visual layer only: builds grid/theme, never touches the agent body
+    assert "_build_grid" in deco
+    assert "apply_central_force" not in deco
+    assert "global_transform" not in deco
 
 
 def test_no_hardcoded_solution():
@@ -126,7 +142,7 @@ def test_zip_archive():
         assert tops == {"drl"}, f"zip should contain one top folder, got {tops}"
         assert "drl/project.godot" in names
         assert "drl/main.tscn" in names
-        for script in ("main.gd", "env.gd", "net.gd", "ui.gd"):
+        for script in ("main.gd", "env.gd", "net.gd", "ui.gd", "deco.gd"):
             assert f"drl/{script}" in names, script
         bad = [
             n for n in names

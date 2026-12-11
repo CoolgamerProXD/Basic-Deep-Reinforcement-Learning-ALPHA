@@ -135,6 +135,24 @@ class GodotEnv(gym.Env):
         except (OSError, TimeoutError, ConnectionError, RuntimeError):
             pass
 
+    def send_stats(self, stats: dict, text: str = "") -> None:
+        """Push structured training telemetry to the Godot HUD (best effort).
+
+        `stats` is displayed verbatim by the HUD's LEARNING PROGRESS section —
+        every field must be real training/evaluation data (see drl/train.py).
+        The `text` field is kept for older HUDs, so the wire format stays
+        backward compatible.
+        """
+        if self._ls is None:
+            return
+        try:
+            self._rpc(
+                {"cmd": "hud", "text": str(text)[:200], "stats": stats},
+                expect="hud",
+            )
+        except (OSError, TimeoutError, ConnectionError, RuntimeError):
+            pass
+
     def close(self):
         if self._ls is not None:
             try:

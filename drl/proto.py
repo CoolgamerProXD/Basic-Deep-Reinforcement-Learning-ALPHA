@@ -8,6 +8,10 @@ Envelope contract — every reply Godot sends carries two fields:
 Python validates both fields in GodotEnv._rpc() for every command.
 The step payload (godot/env.gd::last) is wrapped by godot/main.gd::_send_step.
 
+The optional "stats" field on a "hud" command carries structured training
+telemetry (see GodotEnv.send_stats) — older HUDs that only read "text"
+keep working, so the protocol stays backward compatible.
+
 Constants mirror godot/env.gd — keep the two files in sync.
 """
 
@@ -26,14 +30,43 @@ DT = DECIM / PHYS_HZ      # seconds per env step
 FORCE = 20.0              # N at full action
 MAX_V = 6.0               # m/s speed cap
 MAX_STEPS = 300           # episode step limit
-SUCCESS = 0.55            # m, goal reach radius
+SUCCESS = 0.55            # default goal reach radius (m)
 OBS_SCALE = 8.0
 VEL_SCALE = 4.0
 R_PROGRESS = 4.0
 R_TIME = -0.02
 R_GOAL = 8.0
-LEVELS = {1: 2.5, 2: 5.0, 3: 7.5}    # half-range of start/goal placement
-MIN_SEP = {1: 1.5, 2: 3.0, 3: 5.0}   # min start-to-goal distance
+
+# --- 8-level curriculum (mirrors godot/env.gd) ---
+# half-range of start/goal placement per level
+LEVELS = {
+    1: 2.5, 2: 5.0, 3: 7.5, 4: 5.0,
+    5: 7.5, 6: 7.5, 7: 7.5, 8: 7.5,
+}
+# minimum start-to-goal distance per level
+MIN_SEP = {
+    1: 1.5, 2: 3.0, 3: 5.0, 4: 3.0,
+    5: 4.0, 6: 5.0, 7: 6.0, 8: 6.5,
+}
+# goal reach radius per level (precision levels are smaller)
+SUCCESS_R = {
+    1: 0.55, 2: 0.55, 3: 0.55, 4: 0.32,
+    5: 0.55, 6: 0.55, 7: 0.40, 8: 0.33,
+}
+# static obstacle count per level (levels 1-4: none)
+OBSTACLE_COUNT = {1: 0, 2: 0, 3: 0, 4: 0, 5: 1, 6: 3, 7: 2, 8: 4}
+LEVEL_NAMES = {
+    1: "First Contact",
+    2: "Distance Training",
+    3: "Directional Control",
+    4: "Precision",
+    5: "Navigation",
+    6: "Obstacle Course",
+    7: "Advanced Navigation",
+    8: "Final Challenge",
+}
+NUM_LEVELS = 8
+
 OBS_DIM = 6
 ACTION_DIM = 2
 

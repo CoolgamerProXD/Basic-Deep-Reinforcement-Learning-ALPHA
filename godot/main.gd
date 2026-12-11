@@ -5,11 +5,13 @@ extends Node3D
 @onready var env: Variant = $Env
 @onready var net: Variant = $Net
 @onready var ui: Variant = $UI
+@onready var deco: Variant = $Deco
 @onready var cube: RigidBody3D = $Agent
 @onready var goal: Node3D = $Goal
 @onready var cam: Camera3D = $Cam
 
 var busy := false
+var themed_level := -1
 
 
 func _ready() -> void:
@@ -22,12 +24,27 @@ func _ready() -> void:
 			ts = float(a.substr(5))
 	if ts > 0.0:
 		Engine.time_scale = ts
-	env.setup(cube, goal)
+	var obs: Array = []
+	for i in 5:
+		obs.append(get_node("Obstacle%d" % (i + 1)))
+	env.setup(cube, goal, obs)
+	env.level_changed.connect(_on_level)
 	ui.init(self)
+	_on_level(env.level)
+
+
+func _on_level(lv: int) -> void:
+	# visual-only response to a level change: theme + goal size
+	if lv == themed_level:
+		return
+	themed_level = lv
+	deco.apply_level(lv)
+	ui.set_theme_color(deco.accent_for(lv))
 
 
 func _on_dropped() -> void:
 	busy = false
+	ui.set_stats({})  # stale telemetry must not outlive the trainer
 
 
 func _physics_process(_delta: float) -> void:
@@ -75,6 +92,8 @@ func _handle(msg) -> void:
 			busy = true
 		"hud":
 			ui.set_hud(str(msg.get("text", "")))
+			if typeof(msg.get("stats")) == TYPE_DICTIONARY:
+				ui.set_stats(msg["stats"])
 			net.send({"ok": 1, "type": "hud"})
 		"bye":
 			net.send({"ok": 1, "type": "bye"})
@@ -84,9 +103,15 @@ func _handle(msg) -> void:
 
 
 func _process(delta: float) -> void:
-	if cube == null or cam == null:
+	if cube == null or cam == null or goal == null:
 		return
+	# Frame agent AND goal: look at a weighted midpoint, pull back as the
+	# pair separates so both stay visible. Smoothed to avoid camera shake.
 	var p := cube.global_transform.origin
-	var target := p + Vector3(0.0, 9.0, 9.0)
+	var g := goal.position
+	var focus := p.lerp(g, 0.35)
+	var sep := Vector2(p.x - g.x, p.z - g.z).length()
+	var back := clampf(9.0 + sep * 0.6, 9.0, 15.0)
+	var target := focus + Vector3(0.0, back, back * 0.95)
 	cam.global_position = cam.global_position.lerp(target, 1.0 - pow(0.0015, delta))
-	cam.look_at(p + Vector3(0.0, 0.5, 0.0), Vector3.UP)
+	cam.look_at(focus + Vector3(0.0, 0.5, 0.0), Vector3.UP)

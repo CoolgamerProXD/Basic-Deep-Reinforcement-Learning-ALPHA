@@ -52,8 +52,38 @@ def evaluate(model, env: GodotEnv, eps: int, seed0: int, level: int) -> dict:
         "episodes": eps,
         "success": succ / max(1, eps),
         "avg_dist": float(np.mean(dists)),
+        "min_dist": float(np.min(dists)),
         "avg_ret": float(np.mean(rets)),
         "avg_len": float(np.mean(lens)),
+    }
+
+
+def make_stats(
+    mode: str,
+    level: int,
+    m: dict,
+    steps: int,
+    success_hist: list,
+    best_dist: float,
+) -> dict:
+    """Assemble the HUD telemetry payload from real metrics only.
+
+    Every field maps 1:1 to an evaluation result or a training counter —
+    nothing here is smoothed, invented, or derived from a single episode.
+    `mastery` is the latest evaluation success rate on the current level.
+    """
+    return {
+        "mode": mode,
+        "level": int(level),
+        "level_name": proto.LEVEL_NAMES.get(level, "?"),
+        "success": float(m["success"]),
+        "success_hist": [float(x) for x in success_hist][-30:],
+        "avg_ret": float(m["avg_ret"]),
+        "avg_dist": float(m["avg_dist"]),
+        "best_dist": float(best_dist) if best_dist != float("inf") else 0.0,
+        "steps": int(steps),
+        "mastery": float(m["success"]),
+        "eval_eps": int(m["episodes"]),
     }
 
 
@@ -82,7 +112,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--eval-eps", type=int, default=20)
     ap.add_argument("--thresh", type=float, default=0.8,
                     help="eval success rate required to advance a level")
-    ap.add_argument("--levels", type=int, default=3)
+    ap.add_argument("--levels", type=int, default=8,
+                    help="number of curriculum levels (1-8)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="models")
     ap.add_argument("--n-steps", type=int, default=512)
@@ -149,10 +180,13 @@ def main(argv: list[str] | None = None) -> int:
 
         best_key: tuple[float, float] | None = None
         all_passed = True
+        success_hist: list = []      # eval success rate per recent evaluation
+        best_dist = float("inf")     # best final distance seen in any eval ep
 
         for level in range(1, args.levels + 1):
             env.set_level(level)
-            print(f"\n=== curriculum level {level} ===")
+            lname = proto.LEVEL_NAMES.get(level, "?")
+            print(f"\n=== level {level}: {lname} ===")
             level_start = model.num_timesteps
             passed = False
             while True:
@@ -166,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
                 m = evaluate(model, env, args.eval_eps, seed0, level)
                 entry = {
                     "level": level,
+                    "level_name": lname,
                     "steps": int(model.num_timesteps),
                     "time": time.time(),
                     **m,
@@ -182,10 +217,15 @@ def main(argv: list[str] | None = None) -> int:
                 if best_key is None or key > best_key:
                     best_key = key
                     model.save(str(out / "best"))
+                success_hist.append(float(m["success"]))
+                if m["min_dist"] < best_dist:
+                    best_dist = float(m["min_dist"])
                 try:
-                    env.send_hud(
-                        f"L{level} steps {entry['steps']} "
-                        f"success {m['success']:.0%}"
+                    env.send_stats(
+                        make_stats(
+                            "TRAINING", level, m,
+                            int(model.num_timesteps), success_hist, best_dist,
+                        )
                     )
                 except Exception:
                     pass
