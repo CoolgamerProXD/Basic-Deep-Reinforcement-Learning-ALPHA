@@ -28,6 +28,7 @@ var goal_ring: MeshInstance3D = null
 var goal_beam: MeshInstance3D = null
 var beam_base := Color(0.2, 1.0, 0.45)
 var t := 0.0
+var beam_t := 0.0
 var applied_level := 0
 
 
@@ -143,7 +144,11 @@ func _process(delta: float) -> void:
 	if goal_ring != null:
 		goal_ring.rotation.y += delta * 0.9
 	t += delta
-	if beam_mat != null:
+	# material colour refresh throttled to 10 Hz (the pulse period is
+	# ~2 s, so this is visually identical and skips ~80% of the writes)
+	beam_t += delta
+	if beam_mat != null and beam_t >= 0.1:
+		beam_t = 0.0
 		var pulse := 0.75 + 0.25 * sin(t * 3.0)
 		beam_mat.albedo_color = Color(
 			beam_base.r * pulse, beam_base.g * pulse, beam_base.b * pulse, 1.0

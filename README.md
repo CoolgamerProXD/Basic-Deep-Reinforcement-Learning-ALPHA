@@ -121,10 +121,15 @@ clearly separated sections:
   through the `hud` command's optional `stats` object: evaluation
   success rate, mastery status vs the 80 % promotion threshold,
   evaluation episode count, avg eval reward, avg final distance, best
-  evaluated distance, total timesteps, and a small graph of the last
-  ~30 evaluation success rates. This section stays visible between
-  episodes **and after the trainer disconnects** (marked `IDLE (last
-  data)` + `showing last received evaluation data` — never wiped).
+  evaluated distance, total timesteps, and a graph of the last ~30
+  **raw** evaluation success rates (one dot per evaluation, no
+  smoothing) with the 80 % promotion line and an honest trend label
+  computed from the last 3 vs previous 3 evals. History is scoped to
+  the current level (a promotion must not look like a regression) and
+  is seeded from `history.json`, so it survives restarts. This section
+  stays visible between episodes **and after the trainer disconnects**
+  (badge `IDLE (last data)` + `last received eval data (trainer
+  disconnected)` — never wiped).
 
 **Episode-results overlay** — when an episode genuinely ends, a panel
 slides up at the bottom with `SUCCESS` / `EPISODE FAILED`, episode
@@ -210,6 +215,13 @@ small time penalty, +8 goal bonus.
 
 ## Known limitations
 
+- **Steps/second:** one env step costs 4 physics ticks plus command
+  pickup, so the simulation ceiling is ~15 steps/s at `--ts 1` and
+  ~60 steps/s at `--ts 4`. A measured ~11 steps/s at `--ts 1` is
+  therefore ~73 % of the hard ceiling — already reasonable; the rest is
+  JSON/socket overhead. Overall training averages also include PPO
+  gradient updates and evaluations, which produce no steps. Physics
+  accuracy and decimation are deliberately NOT traded for FPS.
 - `--ts > 1` speeds up headless physics; with the GUI open keep `--ts 1`.
 - One trainer connection at a time (start a second `drl.train` only after
   the first exits).

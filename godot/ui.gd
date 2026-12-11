@@ -12,13 +12,50 @@ class Sparkline:
 	extends Control
 	var data: Array = []
 	var accent := Color(0.2, 0.95, 1.0)
+	const PROMOTE := 0.8   # promotion threshold (mirrors --thresh default)
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(410, 70)
+		custom_minimum_size = Vector2(410, 88)
 
 	func set_data(d: Array) -> void:
 		data = d.duplicate()
 		queue_redraw()
+
+	# Real trend from RAW evaluation rates: mean of last 3 vs previous 3.
+	# No smoothing is drawn — the polyline always shows the raw values.
+	func _trend() -> String:
+		var n := data.size()
+		if n < 6:
+			return "trend: n/a (need 6+ evals)"
+		var recent := 0.0
+		var prev := 0.0
+		for i in range(3):
+			recent += float(data[n - 1 - i])
+			prev += float(data[n - 4 - i])
+		recent /= 3.0
+		prev /= 3.0
+		var diff := recent - prev
+		if diff >= 0.05:
+			return "trend: improving (%d%% -> %d%%)" % [
+				roundi(prev * 100.0), roundi(recent * 100.0)]
+		if diff <= -0.05:
+			return "trend: declining (%d%% -> %d%%)" % [
+				roundi(prev * 100.0), roundi(recent * 100.0)]
+		return "trend: steady (%d%% vs %d%%)" % [
+			roundi(prev * 100.0), roundi(recent * 100.0)]
+
+	func _trend_color(s: String) -> Color:
+		if s.begins_with("trend: improving"):
+			return Color(0.3, 1.0, 0.5)
+		if s.begins_with("trend: declining"):
+			return Color(1.0, 0.5, 0.4)
+		return Color(0.6, 0.7, 0.75)
+
+	func _y(v: float) -> float:
+		return size.y - 14.0 - (size.y - 30.0) * clampf(v, 0.0, 1.0)
+
+	func _x(i: int, n: int) -> float:
+		return 46.0 + (size.x - 56.0) * float(i) / float(max(1, n - 1))
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.03, 0.04, 0.06, 0.9), true)
@@ -26,26 +63,55 @@ class Sparkline:
 		var font := get_theme_default_font()
 		if data.size() < 2:
 			draw_string(
-				font, Vector2(12, size.y * 0.6),
+				font, Vector2(12, size.y * 0.55),
 				"collecting evaluation results...", HORIZONTAL_ALIGNMENT_LEFT,
 				-1, 12, Color(0.55, 0.65, 0.7)
 			)
+			draw_string(font, Vector2(8, size.y - 5), _trend(),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, _trend_color(_trend()))
 			return
-		draw_string(font, Vector2(4, 14), "100%",
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.5, 0.6, 0.65))
-		draw_string(font, Vector2(4, size.y - 4), "0%",
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.5, 0.6, 0.65))
-		draw_line(Vector2(46, size.y * 0.5), Vector2(size.x - 8, size.y * 0.5),
-			Color(1, 1, 1, 0.08), 1.0)
-		var pts := PackedVector2Array()
 		var n := data.size()
+
+		# axis labels + half-way guide
+		draw_string(font, Vector2(4, 16), "100%",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.5, 0.6, 0.65))
+		draw_string(font, Vector2(4, size.y - 6), "0%",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.5, 0.6, 0.65))
+		draw_line(Vector2(46, _y(0.5)), Vector2(size.x - 8, _y(0.5)),
+			Color(1, 1, 1, 0.08), 1.0)
+
+		# 80% promotion threshold (dashed) — matches the real --thresh rule
+		var ty := _y(PROMOTE)
+		var tx := 46.0
+		while tx < size.x - 8.0:
+			draw_line(Vector2(tx, ty), Vector2(minf(tx + 6.0, size.x - 8.0), ty),
+				Color(1.0, 0.8, 0.3, 0.55), 1.0)
+			tx += 12.0
+		draw_string(font, Vector2(size.x - 108, ty - 3), "80% promote",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.8, 0.3, 0.8))
+
+		# RAW evaluation points: polyline + dot per eval + last value
+		var pts := PackedVector2Array()
 		for i in n:
-			var fx := 46.0 + (size.x - 56.0) * float(i) / float(n - 1)
-			var v := clampf(float(data[i]), 0.0, 1.0)
-			var fy := size.y - 8.0 - (size.y - 20.0) * v
-			pts.append(Vector2(fx, fy))
+			pts.append(Vector2(_x(i, n), _y(float(data[i]))))
 		draw_polyline(pts, accent, 2.0, true)
-		draw_circle(pts[n - 1], 4.0, Color(1, 1, 1, 0.9))
+		for i in n:
+			var c := Color(accent.r, accent.g, accent.b, 0.55)
+			draw_circle(pts[i], 2.5, c)
+		draw_circle(pts[n - 1], 4.5, Color(1, 1, 1, 0.95))
+		var lv := "%d%%" % roundi(clampf(float(data[n - 1]), 0.0, 1.0) * 100.0)
+		var lw := font.get_string_size(lv, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		var lx: float = pts[n - 1].x - lw - 8.0
+		if lx < 50.0:
+			lx = pts[n - 1].x + 8.0
+		draw_string(font, Vector2(lx, pts[n - 1].y - 7.0), lv,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.9))
+
+		# honest trend text from the same raw data (bottom right)
+		var tr := _trend()
+		var tw := font.get_string_size(tr, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		draw_string(font, Vector2(size.x - 8.0 - tw, size.y - 5), tr,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, _trend_color(tr))
 
 
 var main: Variant = null
@@ -82,6 +148,8 @@ var prev_eps := 0
 var result_dead_ms := 0   # wall-clock deadline for the results overlay
 var stats_dirty := true
 var stats_stale := false  # trainer disconnected; keep last data visible
+var sb_ok: StyleBoxFlat    # cached overlay styleboxes (created once)
+var sb_fail: StyleBoxFlat
 
 # wall-clock display time (immune to Engine.time_scale / --ts)
 const RESULT_MS := 5000
@@ -143,6 +211,13 @@ func _lbl(text: String, size: int = 14, color: Color = Color(0.9, 0.93, 0.96)) -
 	return l
 
 
+func _txt(l: Label, t: String) -> void:
+	# Skip identical writes: these labels are refreshed every frame and a
+	# text change can trigger a container relayout of the whole panel.
+	if l.text != t:
+		l.text = t
+
+
 func _build() -> void:
 	panel = PanelContainer.new()
 	panel.position = Vector2(12, 10)
@@ -196,7 +271,7 @@ func _build() -> void:
 	v.add_child(a_label)
 	b_label = _lbl("Best eval dist: -    Timesteps: -", 14)
 	v.add_child(b_label)
-	v.add_child(_lbl("eval success rate / recent evaluations", 11, Color(0.55, 0.65, 0.7)))
+	v.add_child(_lbl("eval success rate per evaluation (raw, no smoothing)", 11, Color(0.55, 0.65, 0.7)))
 	graph = Sparkline.new()
 	graph.accent = accent
 	v.add_child(graph)
@@ -212,9 +287,9 @@ func _build() -> void:
 	result_panel.anchor_right = 0.5
 	result_panel.anchor_top = 1.0
 	result_panel.anchor_bottom = 1.0
-	result_panel.offset_left = -270.0
-	result_panel.offset_right = 270.0
-	result_panel.offset_top = -225.0
+	result_panel.offset_left = -300.0
+	result_panel.offset_right = 300.0
+	result_panel.offset_top = -252.0
 	result_panel.offset_bottom = -18.0
 	result_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	result_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -222,32 +297,49 @@ func _build() -> void:
 	add_child(result_panel)
 
 	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 2)
+	rv.add_theme_constant_override("separation", 3)
 	result_panel.add_child(rv)
 
-	r_title = _lbl("", 28)
+	r_title = _lbl("", 30)
 	r_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rv.add_child(r_title)
-	r_meta = _lbl("", 14, Color(0.8, 0.87, 0.92))
+	r_meta = _lbl("", 15, Color(0.8, 0.87, 0.92))
 	r_meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rv.add_child(r_meta)
-	r_reward = _lbl("", 15)
+	r_reward = _lbl("", 17)
 	r_reward.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rv.add_child(r_reward)
-	r_len = _lbl("", 15)
+	r_len = _lbl("", 17)
 	r_len.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rv.add_child(r_len)
-	r_dist = _lbl("", 15)
+	r_dist = _lbl("", 17)
 	r_dist.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rv.add_child(r_dist)
-	r_goal = _lbl("", 15)
+	r_goal = _lbl("", 17)
 	r_goal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rv.add_child(r_goal)
-	r_foot = _lbl("", 12, Color(0.65, 0.75, 0.8))
+	r_foot = _lbl("", 13, Color(0.65, 0.75, 0.8))
 	r_foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rv.add_child(r_foot)
 
+	# two styleboxes built once and reused on every episode end
+	sb_ok = _result_style(Color(0.25, 1.0, 0.45))
+	sb_fail = _result_style(Color(1.0, 0.4, 0.35))
+
 	set_theme_color(accent)
+
+
+func _result_style(border: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.045, 0.055, 0.08, 0.94)
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 20.0
+	sb.content_margin_right = 20.0
+	sb.content_margin_top = 12.0
+	sb.content_margin_bottom = 12.0
+	return sb
 
 
 func _sep() -> HSeparator:
@@ -270,15 +362,6 @@ func _on_episode_done(success: bool, s: int, ret: float) -> void:
 	r_dist.text = "Start distance: %.2f m    Final distance: %.2f m" % [
 		env.start_d, env.prev_dist]
 
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.045, 0.055, 0.08, 0.94)
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(8)
-	sb.content_margin_left = 18.0
-	sb.content_margin_right = 18.0
-	sb.content_margin_top = 10.0
-	sb.content_margin_bottom = 10.0
-
 	if success:
 		var c := Color(0.25, 1.0, 0.45)
 		r_title.text = "SUCCESS"
@@ -286,9 +369,9 @@ func _on_episode_done(success: bool, s: int, ret: float) -> void:
 		r_goal.text = "Goal reached: YES"
 		r_goal.add_theme_color_override("font_color", c)
 		r_foot.text = "goal reached - training continues"
-		sb.border_color = c
 		status_label.text = "Status: goal reached"
 		status_label.add_theme_color_override("font_color", c)
+		result_panel.add_theme_stylebox_override("panel", sb_ok)
 	else:
 		var c := Color(1.0, 0.4, 0.35)
 		r_title.text = "EPISODE FAILED"
@@ -296,10 +379,9 @@ func _on_episode_done(success: bool, s: int, ret: float) -> void:
 		r_goal.text = "Goal reached: NO"
 		r_goal.add_theme_color_override("font_color", c)
 		r_foot.text = "time limit reached - a normal training outcome"
-		sb.border_color = c
 		status_label.text = "Status: goal not reached"
 		status_label.add_theme_color_override("font_color", c)
-	result_panel.add_theme_stylebox_override("panel", sb)
+		result_panel.add_theme_stylebox_override("panel", sb_fail)
 
 
 func _on_level_live(_lv: int) -> void:
@@ -321,52 +403,52 @@ func _process(_delta: float) -> void:
 		m = str(stats.get("mode", ""))
 		if m == "":
 			m = "CONNECTED"
-	mode_label.text = m
+	_txt(mode_label, m)
 
 	# ---- live episode (real env data) ----
 	var lv: int = env.level
-	lv_label.text = "Level %d - %s" % [lv, str(LEVEL_NAMES.get(lv, "?"))]
-	ep_label.text = "Episode %d    Step %d / %d" % [
-		env.episodes, env.steps, env.max_steps]
+	_txt(lv_label, "Level %d - %s" % [lv, str(LEVEL_NAMES.get(lv, "?"))])
+	_txt(ep_label, "Episode %d    Step %d / %d" % [
+		env.episodes, env.steps, env.max_steps])
 	var d: float = env.dist()
 	var sd: float = env.start_d
-	dist_label.text = "dist %.2f m    start %.2f m    travelled %+.2f m" % [
-		d, sd, sd - d]
+	_txt(dist_label, "dist %.2f m    start %.2f m    travelled %+.2f m" % [
+		d, sd, sd - d])
+	var bv: float = 0.0
 	if sd > 0.001:
-		bar.value = clampf((1.0 - d / sd) * 100.0, 0.0, 100.0)
-	else:
-		bar.value = 0.0
-	reward_label.text = "Live episode reward: %.2f" % env.ep_ret
+		bv = clampf((1.0 - d / sd) * 100.0, 0.0, 100.0)
+	if absf(bar.value - bv) >= 0.5:
+		bar.value = bv
+	_txt(reward_label, "Live episode reward: %.2f" % env.ep_ret)
 
 	# new episode started -> status back to running
 	if env.episodes != prev_eps:
 		prev_eps = env.episodes
-		status_label.text = "Status: RUNNING"
+		_txt(status_label, "Status: RUNNING")
 		status_label.add_theme_color_override("font_color", Color(0.7, 0.8, 0.85))
 
 	# ---- evaluation telemetry (pushed by Python; never mixed with live) ----
 	if stats.is_empty():
-		fresh_label.text = "awaiting trainer stats"
-		m_label.text = "Mastery: -    Eval success: -"
-		a_label.text = "Avg eval reward: -    Avg final dist: -"
-		b_label.text = "Best eval dist: -    Timesteps: -"
+		_txt(fresh_label, "awaiting trainer stats")
+		_txt(m_label, "Mastery: -    Eval success: -")
+		_txt(a_label, "Avg eval reward: -    Avg final dist: -")
+		_txt(b_label, "Best eval dist: -    Timesteps: -")
 	else:
-		fresh_label.text = (
-			"showing last received evaluation data"
+		_txt(fresh_label,
+			"last received eval data (trainer disconnected)"
 			if stats_stale
-			else "live evaluation data from trainer"
-		)
+			else "current eval data from trainer")
 		var mastery := float(stats.get("mastery", 0.0))
 		var succ := float(stats.get("success", 0.0))
 		var n_eps := int(stats.get("eval_eps", 0))
 		# mastery status is the eval-rate vs the promotion threshold (80%)
 		var mstat := "in progress (<80% eval)" if mastery < 0.8 else "MASTERED (>=80% eval)"
-		m_label.text = "Mastery: %d%% - %s    Eval success: %d%% of %d eps" % [
-			roundi(mastery * 100.0), mstat, roundi(succ * 100.0), n_eps]
-		a_label.text = "Avg eval reward: %.2f    Avg final dist: %.2f m" % [
-			float(stats.get("avg_ret", 0.0)), float(stats.get("avg_dist", 0.0))]
-		b_label.text = "Best eval dist: %.2f m    Timesteps: %d" % [
-			float(stats.get("best_dist", 0.0)), int(stats.get("steps", 0))]
+		_txt(m_label, "Mastery: %d%% - %s    Eval success: %d%% of %d eps" % [
+			roundi(mastery * 100.0), mstat, roundi(succ * 100.0), n_eps])
+		_txt(a_label, "Avg eval reward: %.2f    Avg final dist: %.2f m" % [
+			float(stats.get("avg_ret", 0.0)), float(stats.get("avg_dist", 0.0))])
+		_txt(b_label, "Best eval dist: %.2f m    Timesteps: %d" % [
+			float(stats.get("best_dist", 0.0)), int(stats.get("steps", 0))])
 		if stats_dirty:
 			graph.set_data(stats.get("success_hist", []))
 			stats_dirty = false

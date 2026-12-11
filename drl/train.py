@@ -180,8 +180,6 @@ def main(argv: list[str] | None = None) -> int:
 
         best_key: tuple[float, float] | None = None
         all_passed = True
-        success_hist: list = []      # eval success rate per recent evaluation
-        best_dist = float("inf")     # best final distance seen in any eval ep
 
         for level in range(1, args.levels + 1):
             env.set_level(level)
@@ -189,6 +187,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\n=== level {level}: {lname} ===")
             level_start = model.num_timesteps
             passed = False
+            # HUD history is scoped to THIS level: mixing levels would make
+            # a promotion look like a learning regression. Seeded from real
+            # evals recorded in history.json (previous runs included).
+            prior = [e for e in history if e.get("level") == level]
+            success_hist: list = [
+                float(e["success"]) for e in prior
+            ]  # raw eval success rate per evaluation (last 30 applied on push)
+            best_dist = min(
+                (float(e.get("min_dist", e["avg_dist"])) for e in prior),
+                default=float("inf"),
+            )  # best final distance evaluated on this level
             while True:
                 model.learn(
                     total_timesteps=args.chunk,
