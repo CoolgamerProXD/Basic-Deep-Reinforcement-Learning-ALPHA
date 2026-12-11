@@ -69,14 +69,23 @@ class GodotEnv(gym.Env):
         )
 
     def _rpc(self, msg: dict, expect: str | None = None) -> dict:
+        """Send one command; validate the {ok, type} envelope Godot replies with.
+
+        Every command (ping/reset/step/hud/bye) goes through here so all
+        replies are checked the same way: ok must be 1 and type must match
+        what the command promises.
+        """
         if self._ls is None:
             raise ConnectionError("not connected")
+        cmd = msg.get("cmd")
         self._ls.send(msg)
         resp = self._ls.recv()
         if resp.get("ok") != 1:
-            raise RuntimeError(f"godot error: {resp}")
+            raise RuntimeError(f"godot error for cmd={cmd!r}: {resp}")
         if expect is not None and resp.get("type") != expect:
-            raise RuntimeError(f"expected {expect!r}, got {resp!r}")
+            raise RuntimeError(
+                f"bad reply for cmd={cmd!r}: expected type={expect!r}, got: {resp}"
+            )
         return resp
 
     def set_level(self, level: int) -> None:
@@ -122,17 +131,17 @@ class GodotEnv(gym.Env):
         if self._ls is None:
             return
         try:
-            self._ls.send({"cmd": "hud", "text": str(text)[:200]})
-            self._ls.recv(timeout=3.0)
-        except (OSError, TimeoutError, ConnectionError):
+            self._rpc({"cmd": "hud", "text": str(text)[:200]}, expect="hud")
+        except (OSError, TimeoutError, ConnectionError, RuntimeError):
             pass
 
     def close(self):
         if self._ls is not None:
             try:
-                self._ls.send({"cmd": "bye"})
-                self._ls.recv(timeout=2.0)
-            except (OSError, TimeoutError, ConnectionError):
+                # same envelope validation as every other command; shutdown
+                # must never raise, so swallow any failure and close anyway
+                self._rpc({"cmd": "bye"}, expect="bye")
+            except (OSError, TimeoutError, ConnectionError, RuntimeError):
                 pass
             try:
                 self._ls.sock.close()

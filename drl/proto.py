@@ -1,6 +1,13 @@
 """Shared protocol between Godot and Python.
 
 Transport: newline-delimited JSON over TCP (Godot listens, Python connects).
+
+Envelope contract — every reply Godot sends carries two fields:
+    {"ok": 1, "type": "<pong|reset|step|hud|bye>", ...payload}
+    {"ok": 0, "type": "err", "msg": "..."}          (failures)
+Python validates both fields in GodotEnv._rpc() for every command.
+The step payload (godot/env.gd::last) is wrapped by godot/main.gd::_send_step.
+
 Constants mirror godot/env.gd — keep the two files in sync.
 """
 

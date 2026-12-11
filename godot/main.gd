@@ -39,7 +39,16 @@ func _physics_process(_delta: float) -> void:
 		env.tick()
 		if not env.stepping:
 			busy = false
-			net.send(env.last)
+			_send_step(env.last)
+
+
+func _send_step(payload: Dictionary) -> void:
+	# Every reply on the wire carries the ok+type envelope that
+	# drl/env.py::_rpc validates. env.last is simulation payload only,
+	# so wrap it here — sending it raw makes Python reject a valid step.
+	var resp := {"ok": 1, "type": "step"}
+	resp.merge(payload, true)
+	net.send(resp)
 
 
 func _handle(msg) -> void:
