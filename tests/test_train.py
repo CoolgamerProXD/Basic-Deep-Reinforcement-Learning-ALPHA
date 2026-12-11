@@ -50,6 +50,7 @@ def test_train_cli_and_eval_cli(tmp_path):
             "--batch", "64",
             "--seed", "0",
             "--out", str(tmp_path),
+            "--exps", str(tmp_path / "exps"),
         ]
     )
     assert rc in (0, 1), f"train exited with {rc}"

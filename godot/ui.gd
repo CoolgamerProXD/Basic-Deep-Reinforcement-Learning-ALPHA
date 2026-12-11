@@ -142,7 +142,11 @@ var r_foot: Label
 var graph: Sparkline
 var sec1: Label
 var sec2: Label
+var sec3: Label
 var fresh_label: Label
+var res_run: Label
+var res_lvl: Label
+var res_eval: Label
 
 var prev_eps := 0
 var result_dead_ms := 0   # wall-clock deadline for the results overlay
@@ -190,6 +194,8 @@ func set_theme_color(c: Color) -> void:
 		sec1.add_theme_color_override("font_color", c)
 	if sec2 != null:
 		sec2.add_theme_color_override("font_color", c)
+	if sec3 != null:
+		sec3.add_theme_color_override("font_color", c)
 	if panel != null:
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0.045, 0.055, 0.08, 0.9)
@@ -275,6 +281,18 @@ func _build() -> void:
 	graph = Sparkline.new()
 	graph.accent = accent
 	v.add_child(graph)
+
+	# ---- RESEARCH section: display-only, fed exclusively from the stats
+	# payload pushed by Python (never writes to env or the policy) ----
+	v.add_child(_sep())
+	sec3 = _lbl("-- RESEARCH --", 13, accent)
+	v.add_child(sec3)
+	res_run = _lbl("run -    state -", 12, Color(0.75, 0.85, 0.9))
+	v.add_child(res_run)
+	res_lvl = _lbl("steps -    ckpt -", 12, Color(0.75, 0.85, 0.9))
+	v.add_child(res_lvl)
+	res_eval = _lbl("eval -    trend -", 12, Color(0.75, 0.85, 0.9))
+	v.add_child(res_eval)
 
 	hud_label = _lbl("", 13, Color(0.75, 0.85, 0.9))
 	hud_label.visible = false
@@ -452,6 +470,28 @@ func _process(_delta: float) -> void:
 		if stats_dirty:
 			graph.set_data(stats.get("success_hist", []))
 			stats_dirty = false
+
+	# ---- RESEARCH section (display-only; all values from stats/env reads)
+	var run_s := "-"
+	var steps_s := "-"
+	var ckpt_s := "-"
+	var ev_s := "-"
+	var ne_s := "0"
+	var tr_s := "-"
+	if not stats.is_empty():
+		if str(stats.get("run_id", "")) != "":
+			run_s = str(stats["run_id"])
+		steps_s = str(int(stats.get("steps", 0)))
+		if str(stats.get("ckpt_at", "")) != "":
+			ckpt_s = str(stats["ckpt_at"])
+		ev_s = "%d%%" % roundi(float(stats.get("success", 0.0)) * 100.0)
+		ne_s = str(int(stats.get("eval_eps", 0)))
+		if str(stats.get("trend", "")) != "":
+			tr_s = str(stats["trend"])
+	_txt(res_run, "run %s    state %s" % [run_s, m])
+	_txt(res_lvl, "L%d %s    %s steps    ckpt %s" % [
+		env.level, str(LEVEL_NAMES.get(env.level, "?")), steps_s, ckpt_s])
+	_txt(res_eval, "eval %s of %s evals    trend %s" % [ev_s, ne_s, tr_s])
 
 	# ---- episode-results overlay: wall-clock deadline, non-blocking ----
 	if result_dead_ms > 0:

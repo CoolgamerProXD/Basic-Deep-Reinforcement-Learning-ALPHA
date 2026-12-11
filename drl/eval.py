@@ -17,6 +17,7 @@ from stable_baselines3 import PPO
 from . import gproc, proto
 from .env import GodotEnv
 from .mock import MockGodot
+from . import analysis
 from .train import _write_json, evaluate, make_stats
 
 
@@ -89,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
             make_stats(
                 "EVALUATION", args.level, m,
                 int(model.num_timesteps), succ_hist, best,
+                trend=analysis.trend_label(same),
             ),
             text="independent evaluation complete",
         )

@@ -179,10 +179,27 @@ def test_live_and_eval_rewards_stay_separate():
     assert set(s) == {
         "mode", "level", "level_name", "success", "success_hist",
         "avg_ret", "avg_dist", "best_dist", "steps", "mastery", "eval_eps",
+        "run_id", "ckpt_at", "trend",
     }
     assert "ep_ret" not in s and "reward" not in s
     # mastery is the evaluation rate, identical to eval success — never training reward
     assert s["mastery"] == s["success"] == m["success"]
+
+
+def test_research_section_is_display_only():
+    """The RESEARCH HUD rows must only be written via _txt label updates —
+    never through any path that could touch env or the policy."""
+    import re as _re
+
+    for var in ("res_run", "res_lvl", "res_eval"):
+        direct = _re.findall(rf"{var}\.text\s*=", UI)
+        assert not direct, f"{var} must be filled through _txt(), not raw .text"
+    # research section exists and is sourced from the stats payload
+    assert "-- RESEARCH --" in UI
+    assert "run %s    state %s" in UI
+    assert "trend %s" in UI
+    # the HUD never writes into the simulation env (display-only)
+    assert not _re.findall(r"env\.\w+\s*=[^=]", UI), "ui.gd must not assign to env"
 
 
 # --- static: protocol + checkpoint compatibility guards ------------------

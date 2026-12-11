@@ -22,9 +22,13 @@ drl-mvp/
 │   ├── env.py        Gymnasium env (GodotEnv) + send_stats()
 │   ├── mock.py       Python stand-in for Godot (tests / no-engine runs)
 │   ├── gproc.py      find / launch / stop Godot
-│   ├── train.py      PPO + 8-level curriculum + evaluation + HUD telemetry
-│   └── eval.py       independent evaluation
-├── tests/            automated tests (incl. curriculum + telemetry)
+│   ├── train.py      PPO + curriculum + eval + resume/checkpoint/records
+│   ├── eval.py       independent evaluation
+│   ├── exps.py       experiment records (JSON) + list/compare CLI
+│   ├── analysis.py   evaluation analysis (facts vs heuristics)
+│   └── stop.py       graceful-stop signal controller
+├── tests/            automated tests
+├── experiments/      one JSON record per training run (git-ignored)
 ├── requirements.txt
 ├── drl.zip           archive of the complete Godot project
 └── README.md
@@ -57,33 +61,69 @@ Headless smoke check (optional):
 godot --headless --path godot --quit-after 120
 ```
 
-## Train
+## Train (PowerShell)
 
-Headless training (spawns Godot itself; needs `godot` on PATH or `GODOT_BIN`):
+**Start a fresh experiment** (refuses to run over an existing session
+unless you pass `--fresh`; a fresh start archives the old
+`session.json` as `models/session-<runid>.json` — nothing is ever
+deleted):
 
-```bash
-export GODOT_BIN=/path/to/godot        # only if not on PATH
-.venv/bin/python -m drl.train
+```powershell
+.venv\Scripts\python -m drl.train --fresh --seed 1
+```
+
+**Resume the interrupted/stopped run** recorded in `models/session.json`
+(restores model + optimizer, curriculum level, timesteps, seed, eval
+history and torch/NumPy RNG state where practical):
+
+```powershell
+.venv\Scripts\python -m drl.train --resume
+```
+
+**Stop safely:** press **Ctrl+C once**. The trainer finishes its current
+PPO update + evaluation, saves `last.zip`, `session.json` and the
+experiment record with status `stopped`, then exits with code 0. There
+is deliberately **no pause**: SB3 cannot suspend a gradient update
+mid-flight, and freezing only the display while Python keeps training
+would be a lie. Ctrl+C ends the run cleanly instead; `--resume`
+continues it later.
+
+Headless training (spawns Godot itself; needs `godot` on PATH or
+`GODOT_BIN`; Linux/macOS syntax shown, PowerShell equivalent is
+`$env:GODOT_BIN="C:\path\to\godot.exe"`):
+
+```powershell
+.venv\Scripts\python -m drl.train --fresh
 ```
 
 Train while **watching** the sim (start Godot manually first):
 
-```terminal 1
+```powershell
+# terminal 1
 godot --path godot -- --port=8765
-```
-```terminal 2
-.venv/bin/python -m drl.train --no-spawn
+# terminal 2
+.venv\Scripts\python -m drl.train --no-spawn --resume
 ```
 
 Engine-less run (Python mock server, useful for CI / quick checks):
 
-```bash
-.venv/bin/python -m drl.train --mock --chunk 512 --per-level 2048 --levels 1
+```powershell
+.venv\Scripts\python -m drl.train --fresh --mock --chunk 512 --per-level 2048 --levels 1
 ```
 
-Useful flags: `--chunk` (steps between evals), `--per-level` (step budget per
-curriculum level), `--eval-eps`, `--thresh` (success rate to advance),
-`--ts` (Godot time scale, headless speed-up), `--seed`, `--out`.
+Controls:
+
+| flag | purpose |
+|------|---------|
+| `--fresh` / `--resume` | start a new run / continue the recorded one |
+| `--seed N` | random seed (fresh runs; resume keeps the recorded seed) |
+| `--start-level N` | fresh run begins at curriculum level N |
+| `--total N` | stop cleanly after N total timesteps (budget) |
+| `--chunk N` | steps between evaluations **and automatic checkpoints** |
+| `--eval-eps N` | evaluation episodes per evaluation |
+| `--thresh X` | eval success rate required to advance a level |
+| `--levels N`, `--per-level N`, `--force-next` | curriculum scope |
+| `--exps DIR` | where experiment records are written (default `experiments/`) |
 
 ### Curriculum (8 levels)
 
@@ -104,6 +144,52 @@ from 5 onward. Training pauses after each chunk, runs independent
 evaluation episodes on **unseen seeds**, and only advances when eval
 success ≥ `--thresh` (default 80%). One PPO model is reused across all
 levels. No jumping, no parkour — walking to the goal only.
+
+### How evaluation & mastery are calculated
+
+- Every `--chunk` steps the trainer runs `--eval-eps` deterministic
+  episodes on **unseen seeds** (never the training episodes).
+- **Success** = the genuine `term` flag from Godot (`distance <
+  SUCCESS_R[level]`); a time-limit truncation is never a success.
+- **Promotion** requires one evaluation with success ≥ `--thresh`
+  (default 80 %). This rule is unchanged.
+- **Mastery** shown in the HUD is the *latest evaluation success rate* —
+  never training reward, never a single lucky episode.
+- Per-level analysis (`drl/analysis.py`) reports **facts** (measured
+  rates, distances, counts, std-dev) separately from **heuristics**
+  (trend = OLS slope over the last ≤10 evals, ±0.02/eval; consistency =
+  std ≤ 0.10 "consistent", > 0.25 "variable"; `promotion_justified` is
+  advisory only and never changes the actual promotion rule).
+
+## Experiments: records & comparison
+
+Every training run gets a unique run id
+(`20261211-082259-s0007-828e` = time + seed + random) and a
+**separate JSON record** in `experiments/` — never mixed with the
+active state in `models/`. Records are written atomically (tmp +
+rename), so a crash can never corrupt them, and a run id is **never
+overwritten**. Each record stores: run id, timestamps, seed,
+Python/SB3/PyTorch versions, full training config, timesteps, level
+reached, latest evaluation metrics, best eval distance, duration,
+checkpoint time, resume count, and status
+(`running` / `completed` / `stopped` / `error` / `interrupted` — a
+`running` record that stops being updated is flagged as
+`INTERRUPTED?` by the list command).
+
+```powershell
+# list all experiments
+.venv\Scripts\python -m drl.exps list
+
+# compare two runs (side-by-side + EQUIVALENCE WARNINGS)
+.venv\Scripts\python -m drl.exps compare 20261211-082259-s0007-828e 20261211-082603-s0003-b133
+```
+
+`compare` is deliberately honest: if the two runs used different eval
+episode counts, promotion thresholds, curriculum coverage, PPO
+configuration, durations or curriculum progress, it prints
+**NOT DIRECTLY EQUIVALENT** warnings instead of pretending the numbers
+are comparable. Nothing is ever auto-changed — hyperparameters are for
+you to change deliberately.
 
 ## Training HUD
 
@@ -146,6 +232,12 @@ whether you are looking at `TRAINING`, `EVALUATION`, `CONNECTED`,
 `IDLE (last data)` or `SERVER FAILED`. Text-only `hud` messages still
 work, so the wire format is backward compatible.
 
+**— RESEARCH —** (bottom of the panel) is a display-only block sourced
+purely from the telemetry payload: experiment run id, current state,
+curriculum level, total training timesteps, last checkpoint time,
+latest evaluation success, number of evaluations and the evaluation
+trend. It never writes to the simulation, the physics or the policy.
+
 ## Evaluate
 
 ```bash
@@ -156,14 +248,35 @@ work, so the wire format is backward compatible.
 
 Everything is written to `models/` (git-ignored):
 
+- `session.json` — **the resumable session**: run id, seed, curriculum
+  level, levels passed, timesteps, config, RNG state, status and
+  `saved_at`. Only this file (not an ordinary `last.zip`) makes
+  `--resume` possible.
+- `session-<runid>.json` — previous sessions parked by `--fresh`
+  (never deleted)
+- `last.zip` — most recent checkpoint (saved after **every** evaluation,
+  i.e. every `--chunk` steps, always between PPO updates, via
+  tmp+replace so a failed save keeps the previous good file)
 - `best.zip` — best evaluation checkpoint
-- `last.zip` — most recent checkpoint
 - `l1.zip` … `l8.zip` — checkpoints at each curriculum promotion
 - `final.zip` — end of training
 - `history.json` — every in-training evaluation (level, level name,
-  steps, success %, best/avg distance, avg return, avg length)
+  steps, success %, best/avg distance, avg return, avg length,
+  behaviour metrics), **appended across runs, never truncated**
 - `eval_history.json` — runs of `drl.eval`
 - `godot.log` — Godot output when spawned headless
+
+Experiment records live separately in `experiments/` (git-ignored,
+one `<runid>.json` per run — see above).
+
+**What resume restores / does not restore:** model + optimizer
+weights, curriculum level and passed levels, total timesteps, seed,
+config, evaluation history, checkpoint timestamp, and torch/NumPy RNG
+state (best effort). **Not** restored: the exact Python-side
+`gymnasium` env instance (episodes reseed deterministically from the
+recorded seed + timestep formula instead) and any state inside a
+half-finished `model.learn()` — checkpoints are only ever taken between
+updates, so a resumed run always starts at a clean update boundary.
 
 ## Tests
 
@@ -235,6 +348,19 @@ small time penalty, +8 goal bonus.
   Mock results are for tests/CI, not for claiming real-world performance.
 - `success_hist` in the HUD shows at most the last 30 evaluations;
   `models/history.json` keeps the full record.
+- **No pause button (by design):** SB3 cannot suspend a gradient update
+  mid-flight, and pausing only the Godot display while Python keeps
+  training would be misleading. Use Ctrl+C (clean stop + save) and
+  `--resume` instead.
+- **Resume is practical, not bit-exact:** weights/optimizer/RNG are
+  restored, but an interrupted `learn()` chunk is discarded (checkpoints
+  are only taken between updates) and the Godot-side physics RNG is
+  reseeded per episode — a resumed run continues the experiment, it does
+  not replay the exact same trajectory an uninterrupted run would have.
+- The Godot scene/HUD (research section, results overlay) is validated
+  by `gdparse` + static/structural tests only in the agent environment —
+  no Godot binary is available there, so visual behaviour still needs a
+  one-time eyeball pass on your machine.
 
 ## Next milestone
 
